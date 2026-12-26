@@ -9,6 +9,9 @@ jobs:
     name: API30 stock emulator - ${{ matrix.version }}
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +55,12 @@ jobs:
         run: |
           test -e /dev/kvm
           sudo chmod 666 /dev/kvm
-          sdkmanager --install 'platform-tools' 'emulator' 'system-images;android-30;google_apis;x86'
+          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n1)"
+          test -x "$sdkmanager"
+          sdkbin="$(dirname "$sdkmanager")"
+          export PATH="$sdkbin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          printf '%s\n' "$sdkbin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          "$sdkmanager" --install 'platform-tools' 'emulator' 'system-images;android-30;google_apis;x86'
           echo no | avdmanager create avd --force -n qa30 -k 'system-images;android-30;google_apis;x86' -d pixel_2
           "$ANDROID_HOME/emulator/emulator" -avd qa30 -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -memory 3072 -cores 2 -wipe-data > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 240 adb wait-for-device
@@ -68,8 +76,8 @@ jobs:
         run: |
           mkdir -p evidence
           cp "$RUNNER_TEMP/emulator.log" evidence/emulator.log || true
-          apk="$(find source/smarttubetv/build/outputs/apk -name '*x86*debug*.apk' | head -n1)"
-          if [ -z "$apk" ]; then apk="$(find source/smarttubetv/build/outputs/apk -name '*universal*debug*.apk' | head -n1)"; fi
+          apk="$(find source/smarttubetv/build/outputs/apk/stfdroid/debug -name '*_x86.apk' | head -n1)"
+          if [ -z "$apk" ]; then apk="$(find source/smarttubetv/build/outputs/apk/stfdroid/debug -name '*_universal.apk' | head -n1)"; fi
           test -n "$apk"
           sha256sum "$apk" | tee evidence/apk-sha256.txt
           adb install "$apk"
