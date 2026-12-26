@@ -33,6 +33,13 @@ jobs:
           distribution: temurin
           cache: gradle
           cache-dependency-path: source/**/*.gradle*
+      - name: Avoid QA checkout's empty sibling submodule directories
+        run: |
+          for d in SharedModules MediaServiceCore; do
+            if [ -d "$d" ]; then rmdir "$d"; fi
+          done
+          test -f source/SharedModules/core_settings.gradle
+          test -f source/MediaServiceCore/core_settings.gradle
       - name: Confirm and build exact unmodified source
         working-directory: source
         run: |
