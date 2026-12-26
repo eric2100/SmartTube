@@ -60,7 +60,7 @@
         android:label="SmartTube 流浪翰車機加強版"
         android:theme="@style/App.Theme.Leanback.Browse"
         tools:node="merge"
-        tools:replace="android:theme,android:allowBackup"
+        tools:replace="android:theme,android:allowBackup,android:label"
         tools:ignore="GoogleAppIndexingWarning,LockedOrientationActivity,UnusedAttribute,DiscouragedApi">
 
         <!-- Lazy WorkManager init. See MainApplication#getWorkManagerConfiguration -->
