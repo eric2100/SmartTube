@@ -19,12 +19,12 @@ jobs:
           java-version: '17'
           distribution: temurin
           cache: gradle
-      - run: bash gradlew :smarttubetv:assembleStbetaDebug --stacktrace
+      - run: bash gradlew :smarttubetv:assembleStfdroidDebug --stacktrace
       - name: Verify signed universal APK
         run: |
           set -euo pipefail
           sdk=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          cp smarttubetv/build/outputs/apk/stbeta/debug/*_universal.apk SmartTube-Car.apk
+          cp smarttubetv/build/outputs/apk/stfdroid/debug/*_universal.apk SmartTube-Car.apk
           "$sdk/apksigner" verify --verbose SmartTube-Car.apk
           "$sdk/aapt" dump badging SmartTube-Car.apk > badging.txt
           grep "package: name='tw.eric2100.smarttube.car'" badging.txt

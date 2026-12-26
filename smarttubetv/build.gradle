@@ -160,8 +160,7 @@ android {
     // NOTE: The main goal of prefixing a flavor is to group flavors' folders together
     productFlavors {
         stbeta {
-            applicationId "tw.eric2100.smarttube.car"
-            versionNameSuffix "-car"
+            applicationId "org.smarttube.beta"
             targetSdkVersion project.properties.compileSdkVersion
         }
         ststable {
@@ -169,7 +168,8 @@ android {
             targetSdkVersion project.properties.compileSdkVersion
         }
         stfdroid {
-            applicationId "app.smarttube.fdroid"
+            applicationId "tw.eric2100.smarttube.car"
+            versionNameSuffix "-car"
             minSdkVersion 21
             targetSdkVersion project.properties.compileSdkVersion
 
