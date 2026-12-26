@@ -1,0 +1,83 @@
+name: PR 6733 stock Android split-screen evidence
+on:
+  push:
+    branches: [qa/pr6733-stock-avd-20261226]
+permissions:
+  contents: read
+jobs:
+  android:
+    name: API30 stock emulator - ${{ matrix.version }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: base
+            sha: a71c1d78f14c9e8e9ab08a9efc76302b37e11633
+          - version: candidate
+            sha: 9db7809724e30e7e963ba1ac995612bcec595b47
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: ${{ matrix.sha }}
+          path: source
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+          cache-dependency-path: source/**/*.gradle*
+      - name: Confirm and build exact unmodified source
+        working-directory: source
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+          git status --short
+          bash gradlew :smarttubetv:assembleStfdroidDebug --stacktrace
+          git diff --exit-code
+          find smarttubetv/build/outputs/apk -name '*.apk' -print
+      - name: Install stock API 30 phone emulator and enable hardware acceleration
+        run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdkmanager --install 'platform-tools' 'emulator' 'system-images;android-30;google_apis;x86'
+          echo no | avdmanager create avd --force -n qa30 -k 'system-images;android-30;google_apis;x86' -d pixel_2
+          "$ANDROID_HOME/emulator/emulator" -avd qa30 -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -memory 3072 -cores 2 -wipe-data > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 240 adb wait-for-device
+          for i in $(seq 1 80); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = '1' ]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = '1'
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent 82
+      - name: Install exact stfdroid x86 APK and exercise split-screen
+        run: |
+          mkdir -p evidence
+          cp "$RUNNER_TEMP/emulator.log" evidence/emulator.log || true
+          apk="$(find source/smarttubetv/build/outputs/apk -name '*x86*debug*.apk' | head -n1)"
+          if [ -z "$apk" ]; then apk="$(find source/smarttubetv/build/outputs/apk -name '*universal*debug*.apk' | head -n1)"; fi
+          test -n "$apk"
+          sha256sum "$apk" | tee evidence/apk-sha256.txt
+          adb install "$apk"
+          python3 qa/splitscreen_6733.py evidence
+      - name: Collect diagnostic logs even on failure
+        if: always()
+        run: |
+          mkdir -p evidence
+          cp "$RUNNER_TEMP/emulator.log" evidence/emulator.log || true
+          adb shell dumpsys activity activities > evidence/final-activities.txt || true
+          adb logcat -d -t 3000 > evidence/final-logcat.txt || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: pr6733-${{ matrix.version }}-api30-evidence
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error
