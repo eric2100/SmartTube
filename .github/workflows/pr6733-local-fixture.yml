@@ -62,6 +62,18 @@ jobs:
           testdir=source/smarttubetv/src/androidTest
           mkdir -p "$testdir/java/com/liskovsoft/smartyoutubetv2/tv/qa" "$testdir/assets"
           cp qa/LocalFixtureSplitTest.java "$testdir/java/com/liskovsoft/smartyoutubetv2/tv/qa/"
+          # Legacy androidx.test core dependency's helper activities are unused in this
+          # instrumentation; explicitly keep them internal for targetSdk 31+.
+          test ! -e "$testdir/AndroidManifest.xml"
+          cat > "$testdir/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.smarttube.fdroid.test">
+            <application>
+              <activity android:name="androidx.test.core.app.InstrumentationActivityInvoker$BootstrapActivity" android:exported="false" />
+              <activity android:name="androidx.test.core.app.InstrumentationActivityInvoker$EmptyActivity" android:exported="false" />
+              <activity android:name="androidx.test.core.app.InstrumentationActivityInvoker$EmptyFloatingActivity" android:exported="false" />
+            </application>
+          </manifest>
+          XML
           ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=15 -t 120 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$testdir/assets/qa6733-local-fixture.mp4"
           sha256sum "$testdir/assets/qa6733-local-fixture.mp4"
           cd source
