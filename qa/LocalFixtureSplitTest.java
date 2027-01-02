@@ -1,6 +1,10 @@
 package com.liskovsoft.smartyoutubetv2.tv.qa;
 
 import android.app.Activity;
+import android.app.Application;
+import android.os.Bundle;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.SearchPresenter;
+import java.util.concurrent.atomic.AtomicInteger;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -135,12 +139,30 @@ public class LocalFixtureSplitTest {
         screenshot("01-browse");
 
         Instrumentation.ActivityMonitor searchMon = instr.addMonitor(SearchTagsActivity.class.getName(), null, false);
-        ui(() -> { ViewManager.instance(ctx).startView(SearchView.class); return null; });
+        ui(() -> { SearchPresenter.instance(ctx).startSearch("offline QA fixture"); return null; });
         Activity search = awaitActivity(searchMon, "search");
         SystemClock.sleep(3000);
         split(search, task);
         screenshot("02-search");
-
+        final AtomicInteger replacementSearch = new AtomicInteger();
+        final Application.ActivityLifecycleCallbacks watcher = new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle state) {
+                if (a instanceof SearchTagsActivity && a != search) {
+                    replacementSearch.incrementAndGet();
+                    Log.i(TAG, "BACK_PARENT_INSTANCE_RECREATED task=" + a.getTaskId());
+                }
+            }
+            @Override public void onActivityResumed(Activity a) {
+                if (a instanceof SearchTagsActivity)
+                    Log.i(TAG, "Search resumed sameInstance=" + (a == search) + " task=" + a.getTaskId());
+            }
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle state) {}
+            @Override public void onActivityDestroyed(Activity a) {}
+        };
+        ui(() -> { ((Application) ctx.getApplicationContext()).registerActivityLifecycleCallbacks(watcher); return null; });
         shell("svc wifi disable");
         shell("svc data disable");
         Instrumentation.ActivityMonitor playMon = instr.addMonitor(PlaybackActivity.class.getName(), null, false);
@@ -224,9 +246,12 @@ public class LocalFixtureSplitTest {
             shell("input keyevent KEYCODE_BACK");
             SystemClock.sleep(2500);
             screenshot("back-attempt-" + attempt);
+            assertEquals("BACK_PARENT_INSTANCE_RECREATED", 0, replacementSearch.get());
         }
         split(search,task);
-        assertTrue("back returned to search", ui(search::hasWindowFocus));
+        assertTrue("back returned to original search", ui(search::hasWindowFocus));
+        assertEquals("BACK_PARENT_INSTANCE_RECREATED", 0, replacementSearch.get());
+        ui(() -> { ((Application) ctx.getApplicationContext()).unregisterActivityLifecycleCallbacks(watcher); return null; });
         screenshot("06-back");
         Log.i(TAG,"LOCAL_FIXTURE_SPLIT_PASS (not YouTube/JHY verification)");
     }
