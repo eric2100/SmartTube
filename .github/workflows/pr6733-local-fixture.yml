@@ -1,0 +1,123 @@
+name: PR 6733 offline fixture playback (does not test YouTube)
+on:
+  push:
+    branches: [qa/pr6733-local-fixture-20270102]
+permissions:
+  contents: read
+jobs:
+  android:
+    name: API30 real local fixture - ${{ matrix.version }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: candidate
+            sha: 9db7809724e30e7e963ba1ac995612bcec595b47
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: ${{ matrix.sha }}
+          path: source
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+          cache-dependency-path: source/**/*.gradle*
+      - name: Avoid QA checkout's empty sibling submodule directories
+        run: |
+          for d in SharedModules MediaServiceCore; do
+            if [ -d "$d" ]; then rmdir "$d"; fi
+          done
+          test -f source/SharedModules/core_settings.gradle
+          test -f source/MediaServiceCore/core_settings.gradle
+      - name: Confirm and build exact unmodified source
+        working-directory: source
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+          git status --short
+          bash gradlew :smarttubetv:assembleStfdroidDebug --stacktrace
+          git diff --exit-code
+          find smarttubetv/build/outputs/apk -name '*.apk' -print
+      - name: Build a separate instrumentation APK and generated silent video fixture
+        run: |
+          test -z "$(git -C source status --porcelain)"
+          testdir=source/smarttubetv/src/androidTest
+          mkdir -p "$testdir/java/com/liskovsoft/smartyoutubetv2/tv/qa" "$testdir/assets"
+          cp qa/LocalFixtureSplitTest.java "$testdir/java/com/liskovsoft/smartyoutubetv2/tv/qa/"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=15 -t 120 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$testdir/assets/qa6733-local-fixture.mp4"
+          sha256sum "$testdir/assets/qa6733-local-fixture.mp4"
+          cd source
+          bash gradlew :smarttubetv:assembleStfdroidDebugAndroidTest --stacktrace
+          git diff --exit-code
+          find smarttubetv/build/outputs/apk -name '*.apk' -print
+      - name: Install stock API 30 phone emulator and enable hardware acceleration
+        run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n1)"
+          test -x "$sdkmanager"
+          sdkbin="$(dirname "$sdkmanager")"
+          export PATH="$sdkbin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          printf '%s\n' "$sdkbin" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          "$sdkmanager" --install 'platform-tools' 'emulator' 'system-images;android-30;google_apis;x86'
+          echo no | avdmanager create avd --force -n qa30 -k 'system-images;android-30;google_apis;x86' -d pixel_2
+          "$ANDROID_HOME/emulator/emulator" -avd qa30 -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -memory 3072 -cores 2 -wipe-data > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 240 adb wait-for-device
+          for i in $(seq 1 80); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = '1' ]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = '1'
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abilist
+          adb shell input keyevent 82
+      - name: Install original target APK and instrumentation APK, test real local decoder
+        run: |
+          mkdir -p evidence
+          cp "$RUNNER_TEMP/emulator.log" evidence/emulator.log || true
+          apk="$(find source/smarttubetv/build/outputs/apk/stfdroid/debug -name '*_x86.apk' | head -n1)"
+          if [ -z "$apk" ]; then apk="$(find source/smarttubetv/build/outputs/apk/stfdroid/debug -name '*_universal.apk' | head -n1)"; fi
+          test -n "$apk"
+          sha256sum "$apk" | tee evidence/apk-sha256.txt
+          adb install "$apk"
+          testapk="$(find source/smarttubetv/build/outputs/apk/androidTest/stfdroid/debug -name '*.apk' | head -n1)"
+          test -n "$testapk"
+          sha256sum "$testapk" | tee evidence/test-apk-sha256.txt
+          adb install -t "$testapk"
+          adb shell pm list instrumentation
+          set +e
+          timeout 240 adb shell am instrument -w -r -e class com.liskovsoft.smartyoutubetv2.tv.qa.LocalFixtureSplitTest app.smarttube.fdroid.test/androidx.test.runner.AndroidJUnitRunner | tee evidence/instrumentation.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          adb logcat -d -s QA6733_FIXTURE:I '*:S' | tee evidence/fixture-log.txt
+          for name in 01-browse 02-search 03-playing 04-companion-focus 05-resize 06-back; do
+            adb exec-out run-as app.smarttube.fdroid cat "cache/qa6733-$name.png" > "evidence/$name.png" || true
+          done
+          test "$rc" = 0
+          grep -F "OK (1 test)" evidence/instrumentation.txt
+          grep -F "LOCAL_FIXTURE_SPLIT_PASS" evidence/fixture-log.txt
+      - name: Collect diagnostic logs even on failure
+        if: always()
+        run: |
+          mkdir -p evidence
+          cp "$RUNNER_TEMP/emulator.log" evidence/emulator.log || true
+          adb shell dumpsys activity activities > evidence/final-activities.txt || true
+          adb logcat -d -t 3000 > evidence/final-logcat.txt || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: pr6733-${{ matrix.version }}-local-fixture-evidence
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error
