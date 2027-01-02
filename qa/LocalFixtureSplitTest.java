@@ -178,10 +178,14 @@ public class LocalFixtureSplitTest {
         growth(p0,p1,"uninterrupted");
         int[] b = bounds(play);
         Log.i(TAG, "split bounds " + java.util.Arrays.toString(b));
-        assertTrue("player located right pane", b[0] > 300 && b[2] > 300);
+        boolean right = b[0] > 300 && b[2] > 300;
+        boolean bottom = b[1] > 300 && b[3] > 300;
+        assertTrue("player located in a secondary pane", right || bottom);
+        Log.i(TAG, "orientation " + (right ? "left-right" : "top-bottom"));
         // Enable legitimate background PiP option to exercise the PR guard.
         ui(() -> { PlayerData.instance(ctx).setBackgroundMode(PlayerData.BACKGROUND_MODE_PIP); return null; });
-        shell("input tap 180 200");
+        if (right) shell("input tap " + (b[0]/2) + " " + (b[1]+b[3]/3));
+        else shell("input tap " + (b[0]+b[2]/3) + " " + (b[1]/2));
         SystemClock.sleep(3500);
         split(play, task);
         assertFalse("companion really has focus", ui(play::hasWindowFocus));
@@ -189,12 +193,18 @@ public class LocalFixtureSplitTest {
         growth(p1,p2,"companion focus");
         screenshot("04-companion-focus");
 
-        shell("input swipe " + (b[0]-8) + " 400 " + (b[0]+120) + " 400 700");
+        if (right) {
+            int middle = b[1]+b[3]/2;
+            shell("input swipe " + (b[0]-8) + " " + middle + " " + (b[0]+120) + " " + middle + " 700");
+        } else {
+            int middle = b[0]+b[2]/2;
+            shell("input swipe " + middle + " " + (b[1]-8) + " " + middle + " " + (b[1]+120) + " 700");
+        }
         SystemClock.sleep(3500);
         split(play,task);
         int[] resized = bounds(play);
         Log.i(TAG, "resized bounds " + java.util.Arrays.toString(resized));
-        assertTrue("real pane resize occurred", Math.abs(resized[2]-b[2]) >= 20);
+        assertTrue("real pane resize occurred", Math.abs(resized[right ? 2 : 3]-b[right ? 2 : 3]) >= 20);
         long[] p3 = samples(play);
         growth(p2,p3,"divider resize");
         screenshot("05-resize");
