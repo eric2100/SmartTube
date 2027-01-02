@@ -212,8 +212,19 @@ public class LocalFixtureSplitTest {
         ui(() -> { PlayerData.instance(ctx).setBackgroundMode(PlayerData.BACKGROUND_MODE_DEFAULT); return null; });
         shell("input tap " + (resized[0]+resized[2]/2) + " " + (resized[1]+resized[3]/2));
         SystemClock.sleep(1000);
-        shell("input keyevent KEYCODE_BACK");
-        SystemClock.sleep(3000);
+        assertTrue("player regained focus before Back", ui(play::hasWindowFocus));
+        // A touch tickles player controls. Back must first dismiss any overlay,
+        // then navigate normally; never execute unbounded repeated key presses.
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            boolean searchFocused = ui(search::hasWindowFocus);
+            if (searchFocused) break;
+            assertTrue("focus still in player before Back " + attempt, ui(play::hasWindowFocus));
+            boolean overlay = ui(() -> ((PlaybackFragment) play.getPlaybackView()).isOverlayShown());
+            Log.i(TAG, "Back " + attempt + " controls visible=" + overlay);
+            shell("input keyevent KEYCODE_BACK");
+            SystemClock.sleep(2500);
+            screenshot("back-attempt-" + attempt);
+        }
         split(search,task);
         assertTrue("back returned to search", ui(search::hasWindowFocus));
         screenshot("06-back");
