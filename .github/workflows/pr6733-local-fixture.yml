@@ -1,7 +1,7 @@
-name: PR 6733 offline fixture playback (does not test YouTube)
+name: PR 6733 parent navigation negative and positive controls (local fixture only)
 on:
   push:
-    branches: [qa/pr6733-local-fixture-20270102]
+    branches: [qa/pr6733-parent-back-validation-20270102]
 permissions:
   contents: read
 jobs:
@@ -16,8 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: candidate
+          - version: old-head
             sha: 9db7809724e30e7e963ba1ac995612bcec595b47
+          - version: fixed
+            sha: ba77e5cd4a30ecbc2601ed7013cd8ac14e2a7681
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
@@ -120,12 +122,22 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           adb logcat -d -s QA6733_FIXTURE:I '*:S' | tee evidence/fixture-log.txt
-          for name in 01-browse 02-search 03-playing 04-companion-focus 05-resize 06-back; do
+          for name in 01-browse 02-search 03-playing 04-companion-focus 05-resize 06-back back-attempt-1 back-attempt-2 back-attempt-3; do
             adb exec-out run-as app.smarttube.fdroid cat "cache/qa6733-$name.png" > "evidence/$name.png" || true
           done
           test "$rc" = 0
-          grep -F "OK (1 test)" evidence/instrumentation.txt
-          grep -F "LOCAL_FIXTURE_SPLIT_PASS" evidence/fixture-log.txt
+          grep -F 'companion focus [' evidence/fixture-log.txt
+          grep -F 'divider resize [' evidence/fixture-log.txt
+          if [ "${{ matrix.version }}" = old-head ]; then
+            grep -F 'BACK_PARENT_INSTANCE_RECREATED' evidence/fixture-log.txt
+            grep -F 'BACK_PARENT_INSTANCE_RECREATED' evidence/instrumentation.txt
+            grep -F 'FAILURES!!!' evidence/instrumentation.txt
+            echo "Expected regression reproduced on unchanged old PR head."
+          else
+            grep -F "OK (1 test)" evidence/instrumentation.txt
+            grep -F "LOCAL_FIXTURE_SPLIT_PASS" evidence/fixture-log.txt
+            if grep -F 'BACK_PARENT_INSTANCE_RECREATED' evidence/fixture-log.txt; then exit 1; fi
+          fi
       - name: Collect diagnostic logs even on failure
         if: always()
         run: |
